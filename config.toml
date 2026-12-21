@@ -1,0 +1,15 @@
+[theme]
+
+# Default appearance
+base = "light"
+
+# Elegant pastel colour palette
+primaryColor = "#B39DDB"
+
+backgroundColor = "#FAF8FC"
+
+secondaryBackgroundColor = "#F0EBF5"
+
+textColor = "#383344"
+
+font = "sans serif"
