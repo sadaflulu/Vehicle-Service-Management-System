@@ -1,100 +1,53 @@
+import streamlit as st
 from database import connect_database
-from datetime import datetime, date
-from decimal import Decimal, InvalidOperation
+from datetime import date
+from decimal import Decimal
 
 
 # ==========================================
-# VALIDATE EXISTING ID
+# GET AVAILABLE DATA
 # ==========================================
 
-def validate_existing_id(cursor, table, column, value, label):
+def get_service_data():
 
-    query = f"SELECT {column} FROM {table} WHERE {column} = %s"
+    db = connect_database()
 
-    cursor.execute(query, (value,))
-
-    if cursor.fetchone() is None:
-        print(label, "not found!")
-        return False
-
-    return True
-
-
-# ==========================================
-# VALIDATE SERVICE DATE
-# ==========================================
-
-def validate_service_date():
-
-    service_date = input(
-        "Enter service date (YYYY-MM-DD): "
-    ).strip()
-
-    try:
-        service_date = datetime.strptime(
-            service_date, "%Y-%m-%d"
-        ).date()
-
-        if service_date > date.today():
-            print("Service date cannot be in the future!")
-            return None
-
-        return service_date
-
-    except ValueError:
-        print("Invalid date! Please use YYYY-MM-DD format.")
-        return None
-
-
-# ==========================================
-# VALIDATE NEXT SERVICE DATE
-# ==========================================
-
-def validate_next_service_date(service_date):
-
-    next_service_date = input(
-        "Enter next service date (YYYY-MM-DD or press Enter to skip): "
-    ).strip()
-
-    if next_service_date == "":
+    if not db:
         return None
 
     try:
-        next_service_date = datetime.strptime(
-            next_service_date, "%Y-%m-%d"
-        ).date()
+        cursor = db.cursor()
 
-        if next_service_date <= service_date:
-            print("Next service date must be after the service date!")
-            return False
+        cursor.execute("""
+            SELECT vehicle_id, registration_number, brand, model
+            FROM vehicle
+            ORDER BY vehicle_id
+        """)
+        vehicles = cursor.fetchall()
 
-        return next_service_date
+        cursor.execute("""
+            SELECT mechanic_id, mechanic_name, specialization
+            FROM mechanic
+            ORDER BY mechanic_id
+        """)
+        mechanics = cursor.fetchall()
 
-    except ValueError:
-        print("Invalid next service date! Please use YYYY-MM-DD format.")
-        return False
+        cursor.execute("""
+            SELECT service_type_id, service_name, estimated_cost
+            FROM service_type
+            ORDER BY service_type_id
+        """)
+        service_types = cursor.fetchall()
 
+        return vehicles, mechanics, service_types
 
-# ==========================================
-# VALIDATE SERVICE COST
-# ==========================================
-
-def validate_service_cost():
-
-    try:
-        service_cost = Decimal(
-            input("Enter service cost: ").strip()
-        )
-
-        if not service_cost.is_finite() or service_cost < 0:
-            print("Service cost must be a valid non-negative number!")
-            return None
-
-        return service_cost
-
-    except InvalidOperation:
-        print("Invalid service cost! Please enter numbers only.")
+    except Exception as e:
+        st.error(f"Error loading service data: {e}")
         return None
+
+    finally:
+        cursor.close()
+        db.close()
 
 
 # ==========================================
@@ -103,168 +56,141 @@ def validate_service_cost():
 
 def add_service():
 
-    db = connect_database()
+    st.subheader("➕ Add New Service")
 
-    if db:
+    data = get_service_data()
 
-        cursor = db.cursor()
+    if data is None:
+        return
 
-        try:
+    vehicles, mechanics, service_types = data
 
-            print("\n========== AVAILABLE VEHICLES ==========")
+    if not vehicles:
+        st.warning("No vehicles available. Add a vehicle first.")
+        return
 
-            cursor.execute("""
-                SELECT vehicle_id, registration_number, brand, model
-                FROM vehicle
-            """)
+    if not mechanics:
+        st.warning("No mechanics available. Add a mechanic first.")
+        return
 
-            vehicles = cursor.fetchall()
+    if not service_types:
+        st.warning("No service types available.")
+        return
 
-            if not vehicles:
-                print("No vehicles available!")
-                return
+    vehicle_options = {
+        f"{v[1]} - {v[2]} {v[3]} (ID: {v[0]})": v[0]
+        for v in vehicles
+    }
 
-            for row in vehicles:
-                print(row)
+    mechanic_options = {
+        f"{m[1]} - {m[2]} (ID: {m[0]})": m[0]
+        for m in mechanics
+    }
 
-            print("\n========== AVAILABLE MECHANICS ==========")
+    type_options = {
+        f"{t[1]} (ID: {t[0]})": t[0]
+        for t in service_types
+    }
 
-            cursor.execute("""
-                SELECT mechanic_id, mechanic_name, specialization
-                FROM mechanic
-            """)
+    with st.form("add_service_form"):
 
-            mechanics = cursor.fetchall()
+        vehicle_label = st.selectbox(
+            "Select Vehicle",
+            list(vehicle_options.keys())
+        )
 
-            if not mechanics:
-                print("No mechanics available!")
-                return
+        service_date = st.date_input(
+            "Service Date",
+            value=date.today(),
+            max_value=date.today()
+        )
 
-            for row in mechanics:
-                print(row)
+        service_cost = st.number_input(
+            "Service Cost (₹)",
+            min_value=0.0,
+            value=0.0,
+            step=100.0
+        )
 
-            print("\n========== SERVICE TYPES ==========")
+        has_next_date = st.checkbox(
+            "Add Next Service Date"
+        )
 
-            cursor.execute("""
-                SELECT service_type_id, service_name, estimated_cost
-                FROM service_type
-            """)
+        next_service_date = None
 
-            service_types = cursor.fetchall()
+        if has_next_date:
 
-            if not service_types:
-                print("No service types available!")
-                return
-
-            for row in service_types:
-                print(row)
-
-            # VEHICLE ID
-
-            try:
-                vehicle_id = int(input("\nEnter vehicle ID: "))
-            except ValueError:
-                print("Invalid vehicle ID! Enter numbers only.")
-                return
-
-            if not validate_existing_id(
-                cursor, "vehicle", "vehicle_id",
-                vehicle_id, "Vehicle ID"
-            ):
-                return
-
-            # SERVICE DATE
-
-            service_date = validate_service_date()
-
-            if service_date is None:
-                return
-
-            # SERVICE COST
-
-            service_cost = validate_service_cost()
-
-            if service_cost is None:
-                return
-
-            # NEXT SERVICE DATE
-
-            next_service_date = validate_next_service_date(
-                service_date
+            next_service_date = st.date_input(
+                "Next Service Date",
+                value=date.today(),
+                min_value=date.today()
             )
 
-            if next_service_date is False:
-                return
+        mechanic_label = st.selectbox(
+            "Select Mechanic",
+            list(mechanic_options.keys())
+        )
 
-            # MECHANIC ID
+        type_label = st.selectbox(
+            "Select Service Type",
+            list(type_options.keys())
+        )
 
-            try:
-                mechanic_id = int(input("Enter mechanic ID: "))
-            except ValueError:
-                print("Invalid mechanic ID! Enter numbers only.")
-                return
+        submitted = st.form_submit_button(
+            "Add Service"
+        )
 
-            if not validate_existing_id(
-                cursor, "mechanic", "mechanic_id",
-                mechanic_id, "Mechanic ID"
-            ):
-                return
+        if submitted:
 
-            # SERVICE TYPE ID
-
-            try:
-                service_type_id = int(
-                    input("Enter service type ID: ")
+            if has_next_date and next_service_date <= service_date:
+                st.error(
+                    "Next service date must be after the service date."
                 )
-            except ValueError:
-                print("Invalid service type ID! Enter numbers only.")
                 return
 
-            if not validate_existing_id(
-                cursor, "service_type", "service_type_id",
-                service_type_id, "Service Type ID"
-            ):
+            db = connect_database()
+
+            if not db:
                 return
 
-            # INSERT SERVICE
+            cursor = db.cursor()
 
-            query = """
-                INSERT INTO service
-                (
-                    vehicle_id,
+            try:
+
+                cursor.execute("""
+                    INSERT INTO service
+                    (
+                        vehicle_id,
+                        service_date,
+                        service_cost,
+                        next_service_date,
+                        mechanic_id,
+                        service_type_id
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                """, (
+                    vehicle_options[vehicle_label],
                     service_date,
-                    service_cost,
+                    Decimal(str(service_cost)),
                     next_service_date,
-                    mechanic_id,
-                    service_type_id
+                    mechanic_options[mechanic_label],
+                    type_options[type_label]
+                ))
+
+                db.commit()
+
+                st.success(
+                    f"Service added successfully! Service ID: {cursor.lastrowid}"
                 )
-                VALUES (%s, %s, %s, %s, %s, %s)
-            """
 
-            values = (
-                vehicle_id,
-                service_date,
-                service_cost,
-                next_service_date,
-                mechanic_id,
-                service_type_id
-            )
+            except Exception as e:
 
-            cursor.execute(query, values)
+                db.rollback()
+                st.error(f"Error adding service: {e}")
 
-            db.commit()
-
-            print("\nService added successfully!")
-
-        except Exception as e:
-
-            db.rollback()
-            print("\nError adding service:", e)
-
-        finally:
-
-            cursor.close()
-            db.close()
+            finally:
+                cursor.close()
+                db.close()
 
 
 # ==========================================
@@ -273,64 +199,67 @@ def add_service():
 
 def view_services():
 
+    st.subheader("📋 All Service Records")
+
     db = connect_database()
 
-    if db:
+    if not db:
+        return
 
-        cursor = db.cursor()
+    cursor = db.cursor()
 
-        try:
+    try:
 
-            query = """
-                SELECT
-                    s.service_id,
-                    v.registration_number,
-                    s.service_date,
-                    s.service_cost,
-                    s.next_service_date,
-                    m.mechanic_name,
-                    st.service_name
-                FROM service s
-                JOIN vehicle v
-                    ON s.vehicle_id = v.vehicle_id
-                JOIN mechanic m
-                    ON s.mechanic_id = m.mechanic_id
-                JOIN service_type st
-                    ON s.service_type_id = st.service_type_id
-            """
+        cursor.execute("""
+            SELECT
+                s.service_id,
+                v.registration_number,
+                s.service_date,
+                s.service_cost,
+                s.next_service_date,
+                m.mechanic_name,
+                st.service_name
+            FROM service s
+            JOIN vehicle v
+                ON s.vehicle_id = v.vehicle_id
+            JOIN mechanic m
+                ON s.mechanic_id = m.mechanic_id
+            JOIN service_type st
+                ON s.service_type_id = st.service_type_id
+            ORDER BY s.service_date DESC
+        """)
 
-            cursor.execute(query)
+        records = cursor.fetchall()
 
-            records = cursor.fetchall()
+        if records:
 
-            print("\n========== SERVICE DETAILS ==========")
+            columns = [
+                "Service ID",
+                "Registration Number",
+                "Service Date",
+                "Service Cost",
+                "Next Service Date",
+                "Mechanic",
+                "Service Type"
+            ]
 
-            if records:
+            st.dataframe(
+                [dict(zip(columns, row)) for row in records],
+                use_container_width=True,
+                hide_index=True
+            )
 
-                for row in records:
+            st.success(f"Total service records: {len(records)}")
 
-                    print("\nService ID:", row[0])
-                    print("Registration Number:", row[1])
-                    print("Service Date:", row[2])
-                    print("Service Cost:", row[3])
-                    print("Next Service Date:", row[4])
-                    print("Mechanic:", row[5])
-                    print("Service Type:", row[6])
+        else:
+            st.info("No service records found.")
 
-                    print("--------------------------------------")
+    except Exception as e:
+        st.error(f"Error viewing services: {e}")
 
-            else:
-
-                print("No service records found!")
-
-        except Exception as e:
-
-            print("\nError viewing services:", e)
-
-        finally:
-
-            cursor.close()
-            db.close()
+    finally:
+        cursor.close()
+        db.close()
 
 
 # ==========================================
@@ -339,145 +268,169 @@ def view_services():
 
 def update_service():
 
+    st.subheader("✏️ Update Service")
+
     db = connect_database()
 
-    if db:
+    if not db:
+        return
 
-        cursor = db.cursor()
+    cursor = db.cursor()
 
-        try:
+    try:
 
-            cursor.execute("""
-                SELECT service_id, vehicle_id, service_date, service_cost
-                FROM service
-            """)
+        cursor.execute("""
+            SELECT
+                s.service_id,
+                v.registration_number,
+                s.service_date,
+                s.service_cost,
+                s.next_service_date,
+                s.mechanic_id,
+                s.service_type_id
+            FROM service s
+            JOIN vehicle v
+                ON s.vehicle_id = v.vehicle_id
+            ORDER BY s.service_id
+        """)
 
-            records = cursor.fetchall()
+        records = cursor.fetchall()
 
-            print("\n========== AVAILABLE SERVICES ==========")
+        if not records:
+            st.info("No service records available.")
+            return
 
-            if not records:
-                print("No service records found!")
-                return
+        options = {
+            f"Service ID {r[0]} - {r[1]} - {r[2]}": r
+            for r in records
+        }
 
-            for row in records:
-                print(row)
+        selected = st.selectbox(
+            "Select Service",
+            list(options.keys())
+        )
 
-            # SERVICE ID
+        record = options[selected]
 
-            try:
-                service_id = int(
-                    input("\nEnter Service ID to update: ")
-                )
-            except ValueError:
-                print("Invalid Service ID! Enter numbers only.")
-                return
+        cursor.execute("""
+            SELECT mechanic_id, mechanic_name
+            FROM mechanic
+        """)
+        mechanics = cursor.fetchall()
 
-            cursor.execute(
-                "SELECT * FROM service WHERE service_id = %s",
-                (service_id,)
+        cursor.execute("""
+            SELECT service_type_id, service_name
+            FROM service_type
+        """)
+        service_types = cursor.fetchall()
+
+        if not mechanics or not service_types:
+            st.warning("Mechanics or service types are unavailable.")
+            return
+
+        mechanic_options = {
+            f"{m[1]} (ID: {m[0]})": m[0]
+            for m in mechanics
+        }
+
+        type_options = {
+            f"{t[1]} (ID: {t[0]})": t[0]
+            for t in service_types
+        }
+
+        mechanic_label = next(
+            (k for k, v in mechanic_options.items() if v == record[5]),
+            None
+        )
+
+        type_label = next(
+            (k for k, v in type_options.items() if v == record[6]),
+            None
+        )
+
+        with st.form("update_service_form"):
+
+            service_date = st.date_input(
+                "Service Date",
+                value=record[2],
+                max_value=date.today()
             )
 
-            record = cursor.fetchone()
-
-            if record is None:
-                print("Service ID not found!")
-                return
-
-            print("\n========== UPDATE SERVICE ==========")
-
-            # SERVICE DATE
-
-            service_date = validate_service_date()
-
-            if service_date is None:
-                return
-
-            # SERVICE COST
-
-            service_cost = validate_service_cost()
-
-            if service_cost is None:
-                return
-
-            # NEXT SERVICE DATE
-
-            next_service_date = validate_next_service_date(
-                service_date
+            service_cost = st.number_input(
+                "Service Cost (₹)",
+                min_value=0.0,
+                value=float(record[3]),
+                step=100.0
             )
 
-            if next_service_date is False:
-                return
-
-            # MECHANIC ID
-
-            try:
-                mechanic_id = int(
-                    input("Enter new mechanic ID: ")
-                )
-            except ValueError:
-                print("Invalid mechanic ID! Enter numbers only.")
-                return
-
-            if not validate_existing_id(
-                cursor, "mechanic", "mechanic_id",
-                mechanic_id, "Mechanic ID"
-            ):
-                return
-
-            # SERVICE TYPE ID
-
-            try:
-                service_type_id = int(
-                    input("Enter new service type ID: ")
-                )
-            except ValueError:
-                print("Invalid service type ID! Enter numbers only.")
-                return
-
-            if not validate_existing_id(
-                cursor, "service_type", "service_type_id",
-                service_type_id, "Service Type ID"
-            ):
-                return
-
-            # UPDATE QUERY
-
-            query = """
-                UPDATE service
-                SET
-                    service_date = %s,
-                    service_cost = %s,
-                    next_service_date = %s,
-                    mechanic_id = %s,
-                    service_type_id = %s
-                WHERE service_id = %s
-            """
-
-            values = (
-                service_date,
-                service_cost,
-                next_service_date,
-                mechanic_id,
-                service_type_id,
-                service_id
+            has_next_date = st.checkbox(
+                "Add Next Service Date",
+                value=record[4] is not None
             )
 
-            cursor.execute(query, values)
+            next_service_date = None
 
-            db.commit()
+            if has_next_date:
 
-            print("\nService updated successfully!")
+                next_service_date = st.date_input(
+                    "Next Service Date",
+                    value=record[4] or date.today()
+                )
 
-        except Exception as e:
+            selected_mechanic = st.selectbox(
+                "Mechanic",
+                list(mechanic_options.keys()),
+                index=list(mechanic_options.keys()).index(mechanic_label)
+            )
 
-            db.rollback()
-            print("\nError updating service:", e)
+            selected_type = st.selectbox(
+                "Service Type",
+                list(type_options.keys()),
+                index=list(type_options.keys()).index(type_label)
+            )
 
-        finally:
+            submitted = st.form_submit_button(
+                "Update Service"
+            )
 
-            cursor.close()
-            db.close()
+            if submitted:
+
+                if has_next_date and next_service_date <= service_date:
+                    st.error(
+                        "Next service date must be after the service date."
+                    )
+                    return
+
+                cursor.execute("""
+                    UPDATE service
+                    SET
+                        service_date = %s,
+                        service_cost = %s,
+                        next_service_date = %s,
+                        mechanic_id = %s,
+                        service_type_id = %s
+                    WHERE service_id = %s
+                """, (
+                    service_date,
+                    Decimal(str(service_cost)),
+                    next_service_date,
+                    mechanic_options[selected_mechanic],
+                    type_options[selected_type],
+                    record[0]
+                ))
+
+                db.commit()
+
+                st.success("Service updated successfully!")
+
+    except Exception as e:
+
+        db.rollback()
+        st.error(f"Error updating service: {e}")
+
+    finally:
+        cursor.close()
+        db.close()
 
 
 # ==========================================
@@ -486,107 +439,174 @@ def update_service():
 
 def delete_service():
 
+    st.subheader("🗑️ Delete Service")
+
     db = connect_database()
 
-    if db:
+    if not db:
+        return
 
-        cursor = db.cursor()
+    cursor = db.cursor()
 
-        try:
+    try:
 
-            cursor.execute("""
-                SELECT service_id, vehicle_id, service_date, service_cost
-                FROM service
-            """)
+        cursor.execute("""
+            SELECT
+                s.service_id,
+                v.registration_number,
+                s.service_date,
+                s.service_cost
+            FROM service s
+            JOIN vehicle v
+                ON s.vehicle_id = v.vehicle_id
+            ORDER BY s.service_id
+        """)
 
-            records = cursor.fetchall()
+        records = cursor.fetchall()
 
-            print("\n========== AVAILABLE SERVICES ==========")
+        if not records:
+            st.info("No service records available.")
+            return
 
-            if not records:
-                print("No service records found!")
-                return
+        options = {
+            f"Service ID {r[0]} - {r[1]} - {r[2]}": r
+            for r in records
+        }
 
-            for row in records:
-                print(row)
+        selected = st.selectbox(
+            "Select Service to Delete",
+            list(options.keys())
+        )
 
-            # SERVICE ID
+        record = options[selected]
 
-            try:
-                service_id = int(
-                    input("\nEnter Service ID to delete: ")
-                )
-            except ValueError:
-                print("Invalid Service ID! Enter numbers only.")
-                return
+        st.write("### Service Details")
 
-            cursor.execute(
-                "SELECT * FROM service WHERE service_id = %s",
-                (service_id,)
+        st.write("Service ID:", record[0])
+        st.write("Registration Number:", record[1])
+        st.write("Service Date:", record[2])
+        st.write("Service Cost:", record[3])
+
+        cursor.execute("""
+            SELECT payment_id
+            FROM payment
+            WHERE service_id = %s
+        """, (record[0],))
+
+        payment = cursor.fetchone()
+
+        if payment:
+
+            st.warning(
+                "This service cannot be deleted because a payment is linked to it."
             )
 
-            record = cursor.fetchone()
+        else:
 
-            if record is None:
-                print("Service ID not found!")
-                return
-
-            # CHECK PAYMENT
-
-            cursor.execute(
-                "SELECT payment_id FROM payment WHERE service_id = %s",
-                (service_id,)
+            confirm = st.checkbox(
+                "I confirm that I want to delete this service."
             )
 
-            payment = cursor.fetchone()
+            if st.button("Delete Service"):
 
-            if payment:
+                if not confirm:
+                    st.warning("Please confirm before deleting.")
 
-                print("\nCannot delete this service!")
-                print("A payment record is linked to this service.")
-                return
+                else:
 
-            # DISPLAY DETAILS
+                    cursor.execute("""
+                        DELETE FROM service
+                        WHERE service_id = %s
+                    """, (record[0],))
 
-            print("\n========== SERVICE DETAILS ==========")
+                    db.commit()
 
-            print("Service ID:", record[0])
-            print("Vehicle ID:", record[1])
-            print("Service Date:", record[2])
-            print("Service Cost:", record[3])
+                    st.success("Service deleted successfully!")
 
-            # CONFIRMATION
+    except Exception as e:
 
-            confirm = input(
-                "\nAre you sure you want to delete? (yes/no): "
-            ).strip().lower()
+        db.rollback()
+        st.error(f"Error deleting service: {e}")
 
-            if confirm == "yes":
+    finally:
+        cursor.close()
+        db.close()
+# ==========================================
+# VIEW MY SERVICES (CUSTOMER)
+# ==========================================
 
-                cursor.execute(
-                    "DELETE FROM service WHERE service_id = %s",
-                    (service_id,)
-                )
+def view_my_services(customer_id):
 
-                db.commit()
+    st.subheader("My Service History")
 
-                print("\nService deleted successfully!")
+    db = connect_database()
 
-            elif confirm == "no":
+    if not db:
+        return
 
-                print("\nDeletion cancelled!")
+    cursor = db.cursor()
 
-            else:
+    try:
 
-                print("\nInvalid confirmation! Deletion cancelled.")
+        cursor.execute("""
+            SELECT
+                s.service_id,
+                v.registration_number,
+                st.service_name,
+                s.service_date,
+                s.service_cost,
+                s.next_service_date,
+                m.mechanic_name
 
-        except Exception as e:
+            FROM service s
 
-            db.rollback()
-            print("\nError deleting service:", e)
+            JOIN vehicle v
+                ON s.vehicle_id = v.vehicle_id
 
-        finally:
+            JOIN service_type st
+                ON s.service_type_id = st.service_type_id
 
-            cursor.close()
-            db.close()
-            
+            JOIN mechanic m
+                ON s.mechanic_id = m.mechanic_id
+
+            WHERE v.customer_id = %s
+
+            ORDER BY s.service_date DESC
+        """, (customer_id,))
+
+        services = cursor.fetchall()
+
+        if services:
+
+            columns = [
+                "Service ID",
+                "Vehicle Number",
+                "Service Type",
+                "Service Date",
+                "Service Cost",
+                "Next Service Date",
+                "Mechanic"
+            ]
+
+            st.dataframe(
+                [dict(zip(columns, row)) for row in services],
+                use_container_width=True,
+                hide_index=True
+            )
+
+            st.success(
+                f"Total Service Records: {len(services)}"
+            )
+
+        else:
+
+            st.info("No service records found for your vehicles.")
+
+    except Exception as e:
+
+        st.error(f"Error viewing your services: {e}")
+
+    finally:
+
+        cursor.close()
+        db.close()
