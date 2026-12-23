@@ -1,5 +1,6 @@
 import hashlib
 import secrets
+import mysql.connector
 from database import connect_database
 
 
@@ -10,7 +11,7 @@ from database import connect_database
 def hash_password(password, salt):
 
     password_hash = hashlib.pbkdf2_hmac(
-        'sha256',
+        "sha256",
         password.encode(),
         salt.encode(),
         100000
@@ -20,54 +21,81 @@ def hash_password(password, salt):
 
 
 # ==========================================
-# CREATE FIRST ADMIN ACCOUNT
+# CHECK ADMIN ACCOUNT
 # ==========================================
 
-def create_admin():
+def admin_exists():
 
     db = connect_database()
 
-    if db:
+    if not db:
+        return False
 
-        cursor = db.cursor()
+    cursor = db.cursor()
+
+    try:
+        cursor.execute(
+            "SELECT COUNT(*) FROM users WHERE role = 'Admin'"
+        )
+
+        return cursor.fetchone()[0] > 0
+
+    finally:
+        cursor.close()
+        db.close()
+
+
+# ==========================================
+# CREATE FIRST ADMIN ACCOUNT
+# ==========================================
+
+def create_admin(username, password):
+
+    username = username.strip()
+
+    if not username or not password:
+        return False, "Username and password cannot be empty."
+
+    db = connect_database()
+
+    if not db:
+        return False, "Database connection failed."
+
+    cursor = db.cursor()
+
+    try:
 
         cursor.execute(
             "SELECT COUNT(*) FROM users WHERE role = 'Admin'"
         )
 
-        admin_count = cursor.fetchone()[0]
+        if cursor.fetchone()[0] > 0:
+            return False, "An admin account already exists."
 
-        if admin_count == 0:
+        salt = secrets.token_hex(16)
+        password_hash = hash_password(password, salt)
 
-            print("\nCREATE FIRST ADMIN ACCOUNT")
+        query = """
+            INSERT INTO users
+            (username, password_hash, salt, role)
+            VALUES (%s, %s, %s, 'Admin')
+        """
 
-            username = input("Enter admin username: ").strip()
-            password = input("Enter admin password: ")
+        cursor.execute(
+            query,
+            (username, password_hash, salt)
+        )
 
-            if username == "" or password == "":
-                print("Username and password cannot be empty!")
-                cursor.close()
-                db.close()
-                return
+        db.commit()
 
-            salt = secrets.token_hex(16)
-            password_hash = hash_password(password, salt)
+        return True, "Admin account created successfully!"
 
-            query = """
-                INSERT INTO users
-                (username, password_hash, salt, role)
-                VALUES (%s, %s, %s, 'Admin')
-            """
+    except mysql.connector.Error as e:
 
-            cursor.execute(
-                query,
-                (username, password_hash, salt)
-            )
+        db.rollback()
+        return False, f"Error creating admin account: {e}"
 
-            db.commit()
-
-            print("Admin account created successfully!")
-
+    finally:
         cursor.close()
         db.close()
 
@@ -76,19 +104,25 @@ def create_admin():
 # USER LOGIN
 # ==========================================
 
-def login_user():
+def login_user(username, password):
+
+    username = username.strip()
+
+    if not username or not password:
+        return None
 
     db = connect_database()
 
-    if db:
+    if not db:
+        return None
 
-        cursor = db.cursor()
+    cursor = db.cursor()
 
-        username = input("\nEnter username: ").strip()
-        password = input("Enter password: ")
+    try:
 
         query = """
-            SELECT user_id, username, password_hash, salt, role, customer_id
+            SELECT user_id, username, password_hash,
+                   salt, role, customer_id
             FROM users
             WHERE username = %s
         """
@@ -103,72 +137,55 @@ def login_user():
 
             entered_hash = hash_password(password, salt)
 
-            if entered_hash == stored_hash:
+            if secrets.compare_digest(entered_hash, stored_hash):
 
-                print("\nLogin successful!")
-                print("Welcome,", username)
-                print("Role:", role)
+                return {
+                    "user_id": user_id,
+                    "username": username,
+                    "role": role,
+                    "customer_id": customer_id
+                }
 
-                cursor.close()
-                db.close()
+        return None
 
-                return user_id, username, role, customer_id
-
-        print("\nInvalid username or password!")
-
+    finally:
         cursor.close()
         db.close()
-
-    return None
 
 
 # ==========================================
 # CREATE STAFF ACCOUNT
 # ==========================================
 
-def create_staff():
+def create_staff(username, password):
+
+    username = username.strip()
+    if not username or not password:
+        return False, "Username and password cannot be empty."
 
     db = connect_database()
+    if not db:
+        return False, "Database connection failed."
 
-    if db:
-
-        cursor = db.cursor()
-
-        print("\nCREATE STAFF ACCOUNT")
-
-        username = input("Enter staff username: ").strip()
-        password = input("Enter staff password: ")
-
-        if username == "" or password == "":
-            print("Username and password cannot be empty!")
-            cursor.close()
-            db.close()
-            return
+    cursor = db.cursor()
+    try:
+        cursor.execute("SELECT COUNT(*) FROM users WHERE username = %s", (username,))
+        if cursor.fetchone()[0] > 0:
+            return False, "This username is already taken."
 
         salt = secrets.token_hex(16)
         password_hash = hash_password(password, salt)
-
-        query = """
-            INSERT INTO users
-            (username, password_hash, salt, role)
+        cursor.execute("""
+            INSERT INTO users (username, password_hash, salt, role)
             VALUES (%s, %s, %s, 'Staff')
-        """
+        """, (username, password_hash, salt))
+        db.commit()
+        return True, "Staff account created successfully!"
 
-        try:
-
-            cursor.execute(
-                query,
-                (username, password_hash, salt)
-            )
-
-            db.commit()
-
-            print("Staff account created successfully!")
-
-        except Exception as e:
-
-            print("Error creating staff account:", e)
-
+    except mysql.connector.Error as e:
+        db.rollback()
+        return False, f"Error creating staff account: {e}"
+    finally:
         cursor.close()
         db.close()
 
@@ -177,63 +194,52 @@ def create_staff():
 # CREATE CUSTOMER ACCOUNT
 # ==========================================
 
-def create_customer_account():
+def create_customer_account(customer_id, username, password, email):
+
+    username = username.strip()
+    email = email.strip()
+
+    if not username or not password or not email:
+        return False, "All fields are required."
 
     db = connect_database()
+    if not db:
+        return False, "Database connection failed."
 
-    if db:
+    cursor = db.cursor()
+    try:
+        cursor.execute("SELECT customer_id FROM customer WHERE customer_id = %s", (customer_id,))
+        if cursor.fetchone() is None:
+            return False, "Customer ID not found. Please contact the service centre."
 
-        cursor = db.cursor()
+        # Check that the email belongs to this customer record.
+        cursor.execute("""
+            SELECT customer_id FROM customer_email
+            WHERE customer_id = %s AND LOWER(email) = LOWER(%s)
+        """, (customer_id, email))
+        if cursor.fetchone() is None:
+            return False, "This email does not match the email registered for that Customer ID."
 
-        print("\nCREATE CUSTOMER ACCOUNT")
+        cursor.execute("SELECT COUNT(*) FROM users WHERE username = %s", (username,))
+        if cursor.fetchone()[0] > 0:
+            return False, "This username is already taken."
 
-        try:
+        cursor.execute("SELECT COUNT(*) FROM users WHERE customer_id = %s", (customer_id,))
+        if cursor.fetchone()[0] > 0:
+            return False, "An account already exists for this customer. Please log in."
 
-            customer_id = int(input("Enter customer ID: "))
+        salt = secrets.token_hex(16)
+        password_hash = hash_password(password, salt)
+        cursor.execute("""
+            INSERT INTO users (username, password_hash, salt, role, customer_id)
+            VALUES (%s, %s, %s, 'Customer', %s)
+        """, (username, password_hash, salt, customer_id))
+        db.commit()
+        return True, "Customer account created successfully!"
 
-            cursor.execute(
-                "SELECT customer_id FROM customer WHERE customer_id = %s",
-                (customer_id,)
-            )
-
-            customer = cursor.fetchone()
-
-            if customer is None:
-                print("Customer ID not found!")
-                return
-
-            username = input("Enter customer username: ").strip()
-            password = input("Enter customer password: ")
-
-            if username == "" or password == "":
-                print("Username and password cannot be empty!")
-                return
-
-            salt = secrets.token_hex(16)
-            password_hash = hash_password(password, salt)
-
-            query = """
-                INSERT INTO users
-                (username, password_hash, salt, role, customer_id)
-                VALUES (%s, %s, %s, 'Customer', %s)
-            """
-
-            cursor.execute(
-                query,
-                (username, password_hash, salt, customer_id)
-            )
-
-            db.commit()
-
-            print("Customer account created successfully!")
-
-        except ValueError:
-            print("Invalid Customer ID! Enter numbers only.")
-
-        except Exception as e:
-            print("Error creating customer account:", e)
-
-        finally:
-            cursor.close()
-            db.close()
-            
+    except mysql.connector.Error as e:
+        db.rollback()
+        return False, f"Error creating customer account: {e}"
+    finally:
+        cursor.close()
+        db.close()
