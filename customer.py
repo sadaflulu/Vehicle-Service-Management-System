@@ -1,25 +1,25 @@
-from database import connect_database
+import streamlit as st
 import re
+from database import connect_database
 
 
 # ==========================================
-# VALIDATE PHONE NUMBER
+# VALIDATION FUNCTIONS
 # ==========================================
 
 def validate_phone(phone):
-
     return phone.isdigit() and 10 <= len(phone) <= 15
 
 
-# ==========================================
-# VALIDATE EMAIL
-# ==========================================
-
 def validate_email(email):
-
     pattern = r'^[\w.-]+@[\w.-]+\.[a-zA-Z]{2,}$'
-
     return re.match(pattern, email) is not None
+
+
+def validate_name(name):
+    return bool(name.strip()) and all(
+        char.isalpha() or char.isspace() for char in name
+    )
 
 
 # ==========================================
@@ -28,86 +28,80 @@ def validate_email(email):
 
 def add_customer():
 
-    db = connect_database()
+    st.subheader("➕ Add New Customer")
 
-    if db:
+    with st.form("add_customer_form"):
 
-        cursor = db.cursor()
+        name = st.text_input("Customer Name")
+        address = st.text_area("Address")
+        phone = st.text_input("Phone Number")
+        email = st.text_input("Email Address")
 
-        try:
+        submitted = st.form_submit_button("Add Customer")
 
-            # Customer name
-            customer_name = input("Enter customer name: ").strip()
+        if submitted:
 
-            if not customer_name:
-                print("Customer name cannot be empty!")
-                return
+            name = name.strip()
+            address = address.strip()
+            phone = phone.strip()
+            email = email.strip()
 
-            if not customer_name.replace(" ", "").isalpha():
-                print("Invalid name! Please enter letters only.")
-                return
+            if not validate_name(name):
+                st.error("Enter a valid customer name.")
 
-            # Address
-            address = input("Enter address: ").strip()
+            elif not address or not any(c.isalpha() for c in address):
+                st.error("Enter a valid address.")
 
-            if not address:
-                print("Address cannot be empty!")
-                return
+            elif not validate_phone(phone):
+                st.error("Phone number must contain 10-15 digits.")
 
-            if not any(char.isalpha() for char in address):
-                print("Invalid address!")
-                return
+            elif not validate_email(email):
+                st.error("Enter a valid email address.")
 
-            # Phone number
-            phone = input("Enter phone number: ").strip()
+            else:
 
-            if not validate_phone(phone):
-                print("Invalid phone number! Enter 10-15 digits.")
-                return
+                db = connect_database()
 
-            # Email
-            email = input("Enter email address: ").strip()
+                if db:
 
-            if not validate_email(email):
-                print("Invalid email address!")
-                return
+                    cursor = db.cursor()
 
-            # Insert customer
-            cursor.execute("""
-                INSERT INTO customer (customer_name, address)
-                VALUES (%s, %s)
-            """, (customer_name, address))
+                    try:
 
-            customer_id = cursor.lastrowid
+                        cursor.execute("""
+                            INSERT INTO customer
+                            (customer_name, address)
+                            VALUES (%s, %s)
+                        """, (name, address))
 
-            # Insert phone
-            cursor.execute("""
-                INSERT INTO customer_phone
-                (customer_id, phone_number)
-                VALUES (%s, %s)
-            """, (customer_id, phone))
+                        customer_id = cursor.lastrowid
 
-            # Insert email
-            cursor.execute("""
-                INSERT INTO customer_email
-                (customer_id, email)
-                VALUES (%s, %s)
-            """, (customer_id, email))
+                        cursor.execute("""
+                            INSERT INTO customer_phone
+                            (customer_id, phone_number)
+                            VALUES (%s, %s)
+                        """, (customer_id, phone))
 
-            db.commit()
+                        cursor.execute("""
+                            INSERT INTO customer_email
+                            (customer_id, email)
+                            VALUES (%s, %s)
+                        """, (customer_id, email))
 
-            print("\nCustomer added successfully!")
-            print("Customer ID:", customer_id)
+                        db.commit()
 
-        except Exception as e:
+                        st.success("Customer added successfully!")
+                        st.info(f"Customer ID: {customer_id}")
 
-            db.rollback()
-            print("\nError adding customer:", e)
+                    except Exception as e:
 
-        finally:
+                        db.rollback()
+                        st.error(f"Error adding customer: {e}")
 
-            cursor.close()
-            db.close()
+                    finally:
+
+                        cursor.close()
+                        db.close()
 
 
 # ==========================================
@@ -116,76 +110,83 @@ def add_customer():
 
 def view_customers():
 
+    st.subheader("👥 Customer Details")
+
     db = connect_database()
 
-    if db:
+    if not db:
+        st.error("Database connection failed.")
+        return
 
-        cursor = db.cursor()
+    cursor = db.cursor()
 
-        try:
+    try:
 
-            query = """
-                SELECT
-                    c.customer_id,
-                    c.customer_name,
-                    c.address,
+        query = """
+            SELECT
+                c.customer_id,
+                c.customer_name,
+                c.address,
 
-                    GROUP_CONCAT(
-                        DISTINCT cp.phone_number
-                        SEPARATOR ', '
-                    ) AS phone_numbers,
+                GROUP_CONCAT(
+                    DISTINCT cp.phone_number
+                    SEPARATOR ', '
+                ),
 
-                    GROUP_CONCAT(
-                        DISTINCT ce.email
-                        SEPARATOR ', '
-                    ) AS emails
+                GROUP_CONCAT(
+                    DISTINCT ce.email
+                    SEPARATOR ', '
+                )
 
-                FROM customer c
+            FROM customer c
 
-                LEFT JOIN customer_phone cp
-                    ON c.customer_id = cp.customer_id
+            LEFT JOIN customer_phone cp
+                ON c.customer_id = cp.customer_id
 
-                LEFT JOIN customer_email ce
-                    ON c.customer_id = ce.customer_id
+            LEFT JOIN customer_email ce
+                ON c.customer_id = ce.customer_id
 
-                GROUP BY
-                    c.customer_id,
-                    c.customer_name,
-                    c.address
+            GROUP BY
+                c.customer_id,
+                c.customer_name,
+                c.address
 
-                ORDER BY c.customer_id
-            """
+            ORDER BY c.customer_id
+        """
 
-            cursor.execute(query)
+        cursor.execute(query)
+        records = cursor.fetchall()
 
-            records = cursor.fetchall()
+        if records:
 
-            print("\n========== CUSTOMER DETAILS ==========")
+            import pandas as pd
 
-            if records:
+            df = pd.DataFrame(records, columns=[
+                "Customer ID",
+                "Customer Name",
+                "Address",
+                "Phone Numbers",
+                "Email Addresses"
+            ])
 
-                for row in records:
+            df = df.fillna("Not available")
 
-                    print("\nCustomer ID:", row[0])
-                    print("Customer Name:", row[1])
-                    print("Address:", row[2])
-                    print("Phone Number:", row[3] if row[3] else "Not available")
-                    print("Email:", row[4] if row[4] else "Not available")
+            st.dataframe(df, use_container_width=True, hide_index=True)
 
-                    print("--------------------------------------")
+            st.success(f"Total Customers: {len(records)}")
 
-            else:
+        else:
 
-                print("No customer records found!")
+            st.info("No customer records found.")
 
-        except Exception as e:
+    except Exception as e:
 
-            print("Error viewing customers:", e)
+        st.error(f"Error viewing customers: {e}")
 
-        finally:
+    finally:
 
-            cursor.close()
-            db.close()
+        cursor.close()
+        db.close()
 
 
 # ==========================================
@@ -194,167 +195,223 @@ def view_customers():
 
 def update_customer():
 
+    st.subheader("✏️ Update Customer")
+
     db = connect_database()
 
-    if db:
+    if not db:
+        st.error("Database connection failed.")
+        return
 
-        cursor = db.cursor()
+    cursor = db.cursor()
 
-        try:
+    try:
 
-            # Customer ID
-            try:
+        cursor.execute("""
+            SELECT customer_id, customer_name, address
+            FROM customer
+            ORDER BY customer_id
+        """)
 
-                customer_id = int(input("Enter customer ID to update: "))
+        customers = cursor.fetchall()
 
-                if customer_id <= 0:
-                    print("Customer ID must be greater than zero!")
-                    return
+        if not customers:
+            st.info("No customers available to update.")
+            return
 
-            except ValueError:
+        customer_options = {
+            f"{row[0]} - {row[1]}": row[0]
+            for row in customers
+        }
 
-                print("Invalid customer ID!")
-                return
+        selected = st.selectbox(
+            "Select Customer",
+            list(customer_options.keys()),
+            key="update_customer_select"
+        )
 
-            # Check customer
-            cursor.execute("""
-                SELECT customer_id, customer_name, address
-                FROM customer
-                WHERE customer_id = %s
-            """, (customer_id,))
+        customer_id = customer_options[selected]
 
-            record = cursor.fetchone()
+        cursor.execute("""
+            SELECT customer_name, address
+            FROM customer
+            WHERE customer_id = %s
+        """, (customer_id,))
 
-            if record is None:
+        record = cursor.fetchone()
 
-                print("\nCustomer ID not found!")
-                return
+        cursor.execute("""
+            SELECT phone_number
+            FROM customer_phone
+            WHERE customer_id = %s
+        """, (customer_id,))
 
-            print("\n========== CURRENT CUSTOMER DETAILS ==========")
+        phones = cursor.fetchall()
 
-            print("Customer ID:", record[0])
-            print("Name:", record[1])
-            print("Address:", record[2])
+        cursor.execute("""
+            SELECT email
+            FROM customer_email
+            WHERE customer_id = %s
+        """, (customer_id,))
 
-            # Get current phone and email
-            cursor.execute("""
-                SELECT phone_number
-                FROM customer_phone
-                WHERE customer_id = %s
-            """, (customer_id,))
+        emails = cursor.fetchall()
 
-            phone_record = cursor.fetchone()
+        with st.form("update_customer_form"):
 
-            cursor.execute("""
-                SELECT email
-                FROM customer_email
-                WHERE customer_id = %s
-            """, (customer_id,))
+            new_name = st.text_input(
+                "Customer Name",
+                value=record[0]
+            )
 
-            email_record = cursor.fetchone()
+            new_address = st.text_area(
+                "Address",
+                value=record[1]
+            )
 
-            print("Phone:", phone_record[0] if phone_record else "Not available")
-            print("Email:", email_record[0] if email_record else "Not available")
+            st.write("Existing phone numbers:")
+            st.write(", ".join(row[0] for row in phones) if phones else "None")
 
-            # New name
-            new_name = input("\nEnter new customer name: ").strip()
+            st.write("Existing email addresses:")
+            st.write(", ".join(row[0] for row in emails) if emails else "None")
 
-            if not new_name:
-                print("Customer name cannot be empty!")
-                return
+            submitted = st.form_submit_button("Update Customer")
 
-            if not new_name.replace(" ", "").isalpha():
-                print("Invalid customer name!")
-                return
+            if submitted:
 
-            # New address
-            new_address = input("Enter new address: ").strip()
+                new_name = new_name.strip()
+                new_address = new_address.strip()
 
-            if not new_address:
-                print("Address cannot be empty!")
-                return
+                if not validate_name(new_name):
+                    st.error("Enter a valid customer name.")
 
-            if not any(char.isalpha() for char in new_address):
-                print("Invalid address!")
-                return
-
-            # New phone
-            new_phone = input(
-                "Enter new phone number (press Enter to keep current): "
-            ).strip()
-
-            if new_phone and not validate_phone(new_phone):
-                print("Invalid phone number!")
-                return
-
-            # New email
-            new_email = input(
-                "Enter new email (press Enter to keep current): "
-            ).strip()
-
-            if new_email and not validate_email(new_email):
-                print("Invalid email address!")
-                return
-
-            # Update customer details
-            cursor.execute("""
-                UPDATE customer
-                SET customer_name = %s,
-                    address = %s
-                WHERE customer_id = %s
-            """, (new_name, new_address, customer_id))
-
-            # Update phone if provided
-            if new_phone:
-
-                if phone_record:
-
-                    cursor.execute("""
-                        UPDATE customer_phone
-                        SET phone_number = %s
-                        WHERE customer_id = %s
-                    """, (new_phone, customer_id))
+                elif not new_address or not any(c.isalpha() for c in new_address):
+                    st.error("Enter a valid address.")
 
                 else:
 
                     cursor.execute("""
-                        INSERT INTO customer_phone
-                        (customer_id, phone_number)
-                        VALUES (%s, %s)
-                    """, (customer_id, new_phone))
-
-            # Update email if provided
-            if new_email:
-
-                if email_record:
-
-                    cursor.execute("""
-                        UPDATE customer_email
-                        SET email = %s
+                        UPDATE customer
+                        SET customer_name = %s,
+                            address = %s
                         WHERE customer_id = %s
-                    """, (new_email, customer_id))
+                    """, (new_name, new_address, customer_id))
+
+                    db.commit()
+
+                    st.success("Customer details updated successfully!")
+
+    except Exception as e:
+
+        db.rollback()
+        st.error(f"Error updating customer: {e}")
+
+    finally:
+
+        cursor.close()
+        db.close()
+
+
+# ==========================================
+# ADD ADDITIONAL PHONE OR EMAIL
+# ==========================================
+
+def manage_contacts():
+
+    st.subheader("📞 Manage Phone Numbers and Emails")
+
+    db = connect_database()
+
+    if not db:
+        st.error("Database connection failed.")
+        return
+
+    cursor = db.cursor()
+
+    try:
+
+        cursor.execute("""
+            SELECT customer_id, customer_name
+            FROM customer
+            ORDER BY customer_id
+        """)
+
+        customers = cursor.fetchall()
+
+        if not customers:
+            st.info("No customers available.")
+            return
+
+        options = {
+            f"{row[0]} - {row[1]}": row[0]
+            for row in customers
+        }
+
+        selected = st.selectbox(
+            "Select Customer",
+            list(options.keys()),
+            key="contact_customer_select"
+        )
+
+        customer_id = options[selected]
+
+        contact_type = st.radio(
+            "Choose Contact Type",
+            ["Phone Number", "Email Address"]
+        )
+
+        with st.form("add_contact_form"):
+
+            contact = st.text_input(
+                f"Enter {contact_type}"
+            )
+
+            submitted = st.form_submit_button("Add Contact")
+
+            if submitted:
+
+                contact = contact.strip()
+
+                if contact_type == "Phone Number":
+
+                    if not validate_phone(contact):
+                        st.error("Enter a valid phone number.")
+
+                    else:
+
+                        cursor.execute("""
+                            INSERT INTO customer_phone
+                            (customer_id, phone_number)
+                            VALUES (%s, %s)
+                        """, (customer_id, contact))
+
+                        db.commit()
+                        st.success("Phone number added successfully!")
 
                 else:
 
-                    cursor.execute("""
-                        INSERT INTO customer_email
-                        (customer_id, email)
-                        VALUES (%s, %s)
-                    """, (customer_id, new_email))
+                    if not validate_email(contact):
+                        st.error("Enter a valid email address.")
 
-            db.commit()
+                    else:
 
-            print("\nCustomer updated successfully!")
+                        cursor.execute("""
+                            INSERT INTO customer_email
+                            (customer_id, email)
+                            VALUES (%s, %s)
+                        """, (customer_id, contact))
 
-        except Exception as e:
+                        db.commit()
+                        st.success("Email address added successfully!")
 
-            db.rollback()
-            print("Error updating customer:", e)
+    except Exception as e:
 
-        finally:
+        db.rollback()
+        st.error(f"Error adding contact: {e}")
 
-            cursor.close()
-            db.close()
+    finally:
+
+        cursor.close()
+        db.close()
 
 
 # ==========================================
@@ -363,112 +420,102 @@ def update_customer():
 
 def delete_customer():
 
+    st.subheader("🗑️ Delete Customer")
+
     db = connect_database()
 
-    if db:
+    if not db:
+        st.error("Database connection failed.")
+        return
 
-        cursor = db.cursor()
+    cursor = db.cursor()
 
-        try:
+    try:
 
-            # Customer ID
-            try:
+        cursor.execute("""
+            SELECT customer_id, customer_name, address
+            FROM customer
+            ORDER BY customer_id
+        """)
 
-                customer_id = int(input("Enter customer ID to delete: "))
+        customers = cursor.fetchall()
 
-                if customer_id <= 0:
-                    print("Customer ID must be greater than zero!")
-                    return
+        if not customers:
+            st.info("No customers available to delete.")
+            return
 
-            except ValueError:
+        options = {
+            f"{row[0]} - {row[1]}": row[0]
+            for row in customers
+        }
 
-                print("Invalid customer ID!")
-                return
+        selected = st.selectbox(
+            "Select Customer to Delete",
+            list(options.keys()),
+            key="delete_customer_select"
+        )
 
-            # Check customer
-            cursor.execute("""
-                SELECT customer_id, customer_name, address
-                FROM customer
-                WHERE customer_id = %s
-            """, (customer_id,))
+        customer_id = options[selected]
 
-            record = cursor.fetchone()
+        cursor.execute("""
+            SELECT customer_name, address
+            FROM customer
+            WHERE customer_id = %s
+        """, (customer_id,))
 
-            if record is None:
+        record = cursor.fetchone()
 
-                print("\nCustomer ID not found!")
-                return
+        st.warning("Customer details selected for deletion:")
 
-            print("\n========== CUSTOMER DETAILS ==========")
+        st.write("Customer ID:", customer_id)
+        st.write("Name:", record[0])
+        st.write("Address:", record[1])
 
-            print("Customer ID:", record[0])
-            print("Name:", record[1])
-            print("Address:", record[2])
+        cursor.execute("""
+            SELECT COUNT(*)
+            FROM vehicle
+            WHERE customer_id = %s
+        """, (customer_id,))
 
-            # Check phone and email
-            cursor.execute("""
-                SELECT phone_number
-                FROM customer_phone
-                WHERE customer_id = %s
-            """, (customer_id,))
+        vehicle_count = cursor.fetchone()[0]
 
-            phone_records = cursor.fetchall()
+        if vehicle_count > 0:
 
-            cursor.execute("""
-                SELECT email
-                FROM customer_email
-                WHERE customer_id = %s
-            """, (customer_id,))
+            st.error(
+                "This customer has registered vehicles. "
+                "The customer cannot be deleted."
+            )
 
-            email_records = cursor.fetchall()
+        else:
 
-            print("Phone:", ", ".join(row[0] for row in phone_records)
-                  if phone_records else "Not available")
+            confirm = st.checkbox(
+                "I confirm that I want to delete this customer."
+            )
 
-            print("Email:", ", ".join(row[0] for row in email_records)
-                  if email_records else "Not available")
+            if st.button("Delete Customer", type="primary"):
 
-            # Check registered vehicles
-            cursor.execute("""
-                SELECT COUNT(*)
-                FROM vehicle
-                WHERE customer_id = %s
-            """, (customer_id,))
+                if confirm:
 
-            vehicle_count = cursor.fetchone()[0]
+                    cursor.execute("""
+                        DELETE FROM customer
+                        WHERE customer_id = %s
+                    """, (customer_id,))
 
-            if vehicle_count > 0:
+                    db.commit()
 
-                print("\nCannot delete this customer!")
-                print("This customer has registered vehicles.")
-                return
+                    st.success("Customer deleted successfully!")
+                    st.rerun()
 
-            # Confirmation
-            confirm = input(
-                "\nAre you sure you want to delete this customer? (yes/no): "
-            ).strip().lower()
+                else:
 
-            if confirm == "yes":
+                    st.warning("Please confirm before deleting.")
 
-                cursor.execute("""
-                    DELETE FROM customer
-                    WHERE customer_id = %s
-                """, (customer_id,))
+    except Exception as e:
 
-                db.commit()
+        db.rollback()
+        st.error(f"Error deleting customer: {e}")
 
-                print("\nCustomer deleted successfully!")
+    finally:
 
-            else:
-
-                print("\nDeletion cancelled!")
-
-        except Exception as e:
-
-            db.rollback()
-            print("Error deleting customer:", e)
-
-        finally:
-
-            cursor.close()
-            db.close()
+        cursor.close()
+        db.close()
