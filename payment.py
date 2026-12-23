@@ -1,102 +1,12 @@
+import streamlit as st
 from database import connect_database
-from datetime import datetime, date
-from decimal import Decimal, InvalidOperation
+from datetime import date
+from decimal import Decimal
 
 
-# ==========================================
-# VALIDATE PAYMENT DATE
-# ==========================================
+PAYMENT_STATUSES = ["Pending", "Paid", "Failed"]
 
-def validate_payment_date():
-
-    payment_date = input("Enter payment date (YYYY-MM-DD): ").strip()
-
-    try:
-        payment_date = datetime.strptime(payment_date, "%Y-%m-%d").date()
-
-        if payment_date > date.today():
-            print("Payment date cannot be in the future!")
-            return None
-
-        return payment_date
-
-    except ValueError:
-        print("Invalid date! Please enter in YYYY-MM-DD format.")
-        return None
-
-
-# ==========================================
-# VALIDATE PAYMENT AMOUNT
-# ==========================================
-
-def validate_payment_amount():
-
-    try:
-        payment_amount = Decimal(input("Enter payment amount: ").strip())
-
-        if not payment_amount.is_finite() or payment_amount <= 0:
-            print("Payment amount must be greater than zero!")
-            return None
-
-        return payment_amount
-
-    except InvalidOperation:
-        print("Invalid payment amount! Please enter a valid number.")
-        return None
-
-
-# ==========================================
-# SELECT PAYMENT STATUS
-# ==========================================
-
-def select_payment_status():
-
-    print("\nPayment Status:")
-    print("1. Pending")
-    print("2. Paid")
-    print("3. Failed")
-
-    choice = input("Choose payment status: ").strip()
-
-    status_dict = {
-        "1": "Pending",
-        "2": "Paid",
-        "3": "Failed"
-    }
-
-    if choice not in status_dict:
-        print("Invalid payment status!")
-        return None
-
-    return status_dict[choice]
-
-
-# ==========================================
-# SELECT PAYMENT METHOD
-# ==========================================
-
-def select_payment_method():
-
-    print("\nPayment Method:")
-    print("1. Cash")
-    print("2. Card")
-    print("3. UPI")
-    print("4. Net Banking")
-
-    choice = input("Choose payment method: ").strip()
-
-    method_dict = {
-        "1": "Cash",
-        "2": "Card",
-        "3": "UPI",
-        "4": "Net Banking"
-    }
-
-    if choice not in method_dict:
-        print("Invalid payment method!")
-        return None
-
-    return method_dict[choice]
+PAYMENT_METHODS = ["Cash", "Card", "UPI", "Net Banking"]
 
 
 # ==========================================
@@ -105,132 +15,141 @@ def select_payment_method():
 
 def add_payment():
 
+    st.subheader("➕ Add New Payment")
+
     db = connect_database()
 
-    if db:
+    if not db:
+        return
 
-        cursor = db.cursor()
+    cursor = db.cursor()
 
-        try:
+    try:
 
-            cursor.execute("""
-                SELECT service_id, service_cost
-                FROM service
-            """)
+        cursor.execute("""
+            SELECT
+                s.service_id,
+                s.service_cost,
+                v.registration_number
+            FROM service s
+            JOIN vehicle v ON s.vehicle_id = v.vehicle_id
+            ORDER BY s.service_id
+        """)
 
-            services = cursor.fetchall()
+        services = cursor.fetchall()
 
-            if not services:
-                print("No services available!")
-                return
+        if not services:
+            st.info("No services available!")
+            return
 
-            print("\nAvailable Services:")
+        cursor.execute("""
+            SELECT service_id
+            FROM payment
+        """)
 
-            for service in services:
-                print("Service ID:", service[0],
-                      "| Service Cost:", service[1])
+        paid_services = {row[0] for row in cursor.fetchall()}
 
-            try:
-                service_id = int(input("\nEnter service ID: "))
+        available_services = [
+            row for row in services
+            if row[0] not in paid_services
+        ]
 
-                if service_id <= 0:
-                    print("Service ID must be greater than zero!")
-                    return
+        if not available_services:
+            st.info("All existing services already have payment records.")
+            return
 
-            except ValueError:
-                print("Invalid service ID!")
-                return
+        options = {
+            f"Service {s[0]} - {s[2]} - ₹{s[1]}": s
+            for s in available_services
+        }
 
-            cursor.execute("""
-                SELECT service_cost
-                FROM service
-                WHERE service_id = %s
-            """, (service_id,))
+        with st.form("add_payment_form"):
 
-            result = cursor.fetchone()
+            selected = st.selectbox(
+                "Select Service",
+                list(options.keys())
+            )
 
-            if not result:
-                print("Service ID not found!")
-                return
+            service = options[selected]
 
-            service_cost = Decimal(str(result[0]))
+            st.info(f"Service Cost: ₹{service[1]}")
 
-            # Check duplicate payment
+            payment_date = st.date_input(
+                "Payment Date",
+                value=date.today(),
+                max_value=date.today()
+            )
 
-            cursor.execute("""
-                SELECT payment_id
-                FROM payment
-                WHERE service_id = %s
-            """, (service_id,))
+            payment_amount = st.number_input(
+                "Payment Amount (₹)",
+                min_value=0.01,
+                max_value=float(service[1]),
+                value=float(service[1]),
+                step=100.0
+            )
 
-            if cursor.fetchone():
-                print("Payment already exists for this service!")
-                return
+            payment_status = st.selectbox(
+                "Payment Status",
+                PAYMENT_STATUSES
+            )
 
-            # Payment date
+            payment_method = st.selectbox(
+                "Payment Method",
+                PAYMENT_METHODS
+            )
 
-            payment_date = validate_payment_date()
+            submitted = st.form_submit_button("Add Payment")
 
-            if payment_date is None:
-                return
+            if submitted:
 
-            # Payment amount
+                amount = Decimal(str(payment_amount))
+                cost = Decimal(str(service[1]))
 
-            payment_amount = validate_payment_amount()
+                if amount > cost:
+                    st.error("Payment cannot exceed service cost.")
 
-            if payment_amount is None:
-                return
+                elif payment_status == "Paid" and amount != cost:
+                    st.error(
+                        "Paid amount must be equal to the service cost."
+                    )
 
-            if payment_amount > service_cost:
-                print("Payment amount cannot exceed service cost!")
-                return
+                else:
 
-            # Payment status
+                    cursor.execute("""
+                        INSERT INTO payment
+                        (
+                            service_id,
+                            payment_date,
+                            payment_amount,
+                            payment_status,
+                            payment_method
+                        )
+                        VALUES (%s, %s, %s, %s, %s)
+                    """, (
+                        service[0],
+                        payment_date,
+                        amount,
+                        payment_status,
+                        payment_method
+                    ))
 
-            payment_status = select_payment_status()
+                    db.commit()
 
-            if payment_status is None:
-                return
+                    st.success("Payment added successfully!")
 
-            if payment_status == "Paid" and payment_amount < service_cost:
-                print("Paid amount must be equal to the service cost!")
-                return
+                    st.info(
+                        f"Payment ID: {cursor.lastrowid}"
+                    )
 
-            # Payment method
+    except Exception as e:
 
-            payment_method = select_payment_method()
+        db.rollback()
+        st.error(f"Error adding payment: {e}")
 
-            if payment_method is None:
-                return
+    finally:
 
-            # Insert payment
-
-            cursor.execute("""
-                INSERT INTO payment
-                (service_id, payment_date, payment_amount,
-                 payment_status, payment_method)
-                VALUES (%s, %s, %s, %s, %s)
-            """, (
-                service_id,
-                payment_date,
-                payment_amount,
-                payment_status,
-                payment_method
-            ))
-
-            db.commit()
-
-            print("\nPayment added successfully!")
-
-        except Exception as e:
-
-            db.rollback()
-            print("Error adding payment:", e)
-
-        finally:
-
-            cursor.close()
-            db.close()
+        cursor.close()
+        db.close()
 
 
 # ==========================================
@@ -239,61 +158,68 @@ def add_payment():
 
 def view_payments():
 
+    st.subheader("📋 Payment Details")
+
     db = connect_database()
 
-    if db:
+    if not db:
+        return
 
-        cursor = db.cursor()
+    cursor = db.cursor()
 
-        try:
+    try:
 
-            cursor.execute("""
-                SELECT
-                    p.payment_id,
-                    p.service_id,
-                    v.registration_number,
-                    p.payment_date,
-                    p.payment_amount,
-                    p.payment_status,
-                    p.payment_method
+        cursor.execute("""
+            SELECT
+                p.payment_id,
+                p.service_id,
+                v.registration_number,
+                p.payment_date,
+                p.payment_amount,
+                p.payment_status,
+                p.payment_method
+            FROM payment p
+            JOIN service s
+                ON p.service_id = s.service_id
+            JOIN vehicle v
+                ON s.vehicle_id = v.vehicle_id
+            ORDER BY p.payment_id
+        """)
 
-                FROM payment p
+        payments = cursor.fetchall()
 
-                JOIN service s
-                    ON p.service_id = s.service_id
+        if payments:
 
-                JOIN vehicle v
-                    ON s.vehicle_id = v.vehicle_id
+            columns = [
+                "Payment ID",
+                "Service ID",
+                "Vehicle Number",
+                "Payment Date",
+                "Amount",
+                "Status",
+                "Method"
+            ]
 
-                ORDER BY p.payment_id
-            """)
+            st.dataframe(
+                [dict(zip(columns, row)) for row in payments],
+                use_container_width=True,
+                hide_index=True
+            )
 
-            payments = cursor.fetchall()
+            st.success(f"Total Payments: {len(payments)}")
 
-            if not payments:
-                print("No payment records found!")
-                return
+        else:
 
-            print("\n========== PAYMENT DETAILS ==========")
+            st.info("No payment records found!")
 
-            for payment in payments:
+    except Exception as e:
 
-                print("\nPayment ID:", payment[0])
-                print("Service ID:", payment[1])
-                print("Vehicle Number:", payment[2])
-                print("Payment Date:", payment[3])
-                print("Payment Amount:", payment[4])
-                print("Payment Status:", payment[5])
-                print("Payment Method:", payment[6])
+        st.error(f"Error viewing payments: {e}")
 
-        except Exception as e:
+    finally:
 
-            print("Error viewing payments:", e)
-
-        finally:
-
-            cursor.close()
-            db.close()
+        cursor.close()
+        db.close()
 
 
 # ==========================================
@@ -302,130 +228,128 @@ def view_payments():
 
 def update_payment():
 
+    st.subheader("✏️ Update Payment")
+
     db = connect_database()
 
-    if db:
+    if not db:
+        return
 
-        cursor = db.cursor()
+    cursor = db.cursor()
 
-        try:
+    try:
 
-            cursor.execute("""
-                SELECT payment_id, service_id, payment_amount,
-                       payment_status
-                FROM payment
-            """)
+        cursor.execute("""
+            SELECT
+                p.payment_id,
+                p.service_id,
+                p.payment_date,
+                p.payment_amount,
+                p.payment_status,
+                p.payment_method,
+                s.service_cost
+            FROM payment p
+            JOIN service s
+                ON p.service_id = s.service_id
+            ORDER BY p.payment_id
+        """)
 
-            payments = cursor.fetchall()
+        payments = cursor.fetchall()
 
-            if not payments:
-                print("No payment records available!")
-                return
+        if not payments:
+            st.info("No payment records available!")
+            return
 
-            print("\nAvailable Payments:")
+        options = {
+            f"Payment ID {p[0]} - Service {p[1]}": p
+            for p in payments
+        }
 
-            for payment in payments:
-                print(
-                    "Payment ID:", payment[0],
-                    "| Service ID:", payment[1],
-                    "| Amount:", payment[2],
-                    "| Status:", payment[3]
-                )
+        selected = st.selectbox(
+            "Select Payment",
+            list(options.keys())
+        )
 
-            try:
-                payment_id = int(input("\nEnter payment ID to update: "))
+        payment = options[selected]
 
-                if payment_id <= 0:
-                    print("Payment ID must be greater than zero!")
-                    return
+        with st.form("update_payment_form"):
 
-            except ValueError:
-                print("Invalid payment ID!")
-                return
+            payment_date = st.date_input(
+                "Payment Date",
+                value=payment[2],
+                max_value=date.today()
+            )
 
-            cursor.execute("""
-                SELECT p.service_id, s.service_cost
-                FROM payment p
-                JOIN service s
-                    ON p.service_id = s.service_id
-                WHERE p.payment_id = %s
-            """, (payment_id,))
+            payment_amount = st.number_input(
+                "Payment Amount (₹)",
+                min_value=0.01,
+                max_value=float(payment[6]),
+                value=float(payment[3]),
+                step=100.0
+            )
 
-            result = cursor.fetchone()
+            payment_status = st.selectbox(
+                "Payment Status",
+                PAYMENT_STATUSES,
+                index=PAYMENT_STATUSES.index(payment[4])
+            )
 
-            if not result:
-                print("Payment ID not found!")
-                return
+            payment_method = st.selectbox(
+                "Payment Method",
+                PAYMENT_METHODS,
+                index=PAYMENT_METHODS.index(payment[5])
+            )
 
-            service_id = result[0]
-            service_cost = Decimal(str(result[1]))
+            submitted = st.form_submit_button("Update Payment")
 
-            # Payment date
+            if submitted:
 
-            payment_date = validate_payment_date()
+                amount = Decimal(str(payment_amount))
+                cost = Decimal(str(payment[6]))
 
-            if payment_date is None:
-                return
+                if amount > cost:
 
-            # Payment amount
+                    st.error(
+                        "Payment amount cannot exceed service cost."
+                    )
 
-            payment_amount = validate_payment_amount()
+                elif payment_status == "Paid" and amount != cost:
 
-            if payment_amount is None:
-                return
+                    st.error(
+                        "Paid amount must equal the service cost."
+                    )
 
-            if payment_amount > service_cost:
-                print("Payment amount cannot exceed service cost!")
-                return
+                else:
 
-            # Payment status
+                    cursor.execute("""
+                        UPDATE payment
+                        SET
+                            payment_date = %s,
+                            payment_amount = %s,
+                            payment_status = %s,
+                            payment_method = %s
+                        WHERE payment_id = %s
+                    """, (
+                        payment_date,
+                        amount,
+                        payment_status,
+                        payment_method,
+                        payment[0]
+                    ))
 
-            payment_status = select_payment_status()
+                    db.commit()
 
-            if payment_status is None:
-                return
+                    st.success("Payment updated successfully!")
 
-            if payment_status == "Paid" and payment_amount < service_cost:
-                print("Paid amount must be equal to the service cost!")
-                return
+    except Exception as e:
 
-            # Payment method
+        db.rollback()
+        st.error(f"Error updating payment: {e}")
 
-            payment_method = select_payment_method()
+    finally:
 
-            if payment_method is None:
-                return
-
-            # Update payment
-
-            cursor.execute("""
-                UPDATE payment
-                SET payment_date = %s,
-                    payment_amount = %s,
-                    payment_status = %s,
-                    payment_method = %s
-                WHERE payment_id = %s
-            """, (
-                payment_date,
-                payment_amount,
-                payment_status,
-                payment_method,
-                payment_id
-            ))
-
-            db.commit()
-
-            print("\nPayment updated successfully!")
-
-        except Exception as e:
-
-            db.rollback()
-            print("Error updating payment:", e)
-
-        finally:
-
-            cursor.close()
-            db.close()
+        cursor.close()
+        db.close()
 
 
 # ==========================================
@@ -434,89 +358,157 @@ def update_payment():
 
 def delete_payment():
 
+    st.subheader("🗑️ Delete Payment")
+
     db = connect_database()
 
-    if db:
+    if not db:
+        return
 
-        cursor = db.cursor()
+    cursor = db.cursor()
 
-        try:
+    try:
 
-            cursor.execute("""
-                SELECT payment_id, service_id,
-                       payment_amount, payment_status
-                FROM payment
-            """)
+        cursor.execute("""
+            SELECT
+                payment_id,
+                service_id,
+                payment_amount,
+                payment_status,
+                payment_method
+            FROM payment
+            ORDER BY payment_id
+        """)
 
-            payments = cursor.fetchall()
+        payments = cursor.fetchall()
 
-            if not payments:
-                print("No payment records available!")
-                return
+        if not payments:
+            st.info("No payment records available!")
+            return
 
-            print("\nAvailable Payments:")
+        options = {
+            f"Payment ID {p[0]} - Service {p[1]}": p
+            for p in payments
+        }
 
-            for payment in payments:
-                print(
-                    "Payment ID:", payment[0],
-                    "| Service ID:", payment[1],
-                    "| Amount:", payment[2],
-                    "| Status:", payment[3]
-                )
+        selected = st.selectbox(
+            "Select Payment to Delete",
+            list(options.keys())
+        )
 
-            try:
-                payment_id = int(input("\nEnter payment ID to delete: "))
+        payment = options[selected]
 
-                if payment_id <= 0:
-                    print("Payment ID must be greater than zero!")
-                    return
+        st.write("### Payment Details")
 
-            except ValueError:
-                print("Invalid payment ID!")
-                return
+        st.write("Payment ID:", payment[0])
+        st.write("Service ID:", payment[1])
+        st.write("Amount:", payment[2])
+        st.write("Status:", payment[3])
+        st.write("Method:", payment[4])
 
-            cursor.execute("""
-                SELECT payment_id, service_id,
-                       payment_amount, payment_status
-                FROM payment
-                WHERE payment_id = %s
-            """, (payment_id,))
+        confirm = st.checkbox(
+            "I confirm that I want to delete this payment."
+        )
 
-            payment = cursor.fetchone()
+        if st.button("Delete Payment"):
 
-            if not payment:
-                print("Payment ID not found!")
-                return
+            if not confirm:
 
-            print("\nPayment Details:")
-            print("Payment ID:", payment[0])
-            print("Service ID:", payment[1])
-            print("Payment Amount:", payment[2])
-            print("Payment Status:", payment[3])
+                st.warning("Please confirm before deleting.")
 
-            confirm = input(
-                "\nAre you sure you want to delete this payment? (yes/no): "
-            ).strip().lower()
+            else:
 
-            if confirm != "yes":
-                print("Payment deletion cancelled!")
-                return
+                cursor.execute("""
+                    DELETE FROM payment
+                    WHERE payment_id = %s
+                """, (payment[0],))
 
-            cursor.execute("""
-                DELETE FROM payment
-                WHERE payment_id = %s
-            """, (payment_id,))
+                db.commit()
 
-            db.commit()
+                st.success("Payment deleted successfully!")
 
-            print("\nPayment deleted successfully!")
+    except Exception as e:
 
-        except Exception as e:
+        db.rollback()
+        st.error(f"Error deleting payment: {e}")
 
-            db.rollback()
-            print("Error deleting payment:", e)
+    finally:
 
-        finally:
+        cursor.close()
+        db.close()
+# ==========================================
+# VIEW MY PAYMENTS (CUSTOMER)
+# ==========================================
 
-            cursor.close()
-            db.close()
+def view_my_payments(customer_id):
+
+    st.subheader("My Payment History")
+
+    db = connect_database()
+
+    if not db:
+        return
+
+    cursor = db.cursor()
+
+    try:
+
+        cursor.execute("""
+            SELECT
+                p.payment_id,
+                p.service_id,
+                v.registration_number,
+                p.payment_date,
+                p.payment_amount,
+                p.payment_status,
+                p.payment_method
+
+            FROM payment p
+
+            JOIN service s
+                ON p.service_id = s.service_id
+
+            JOIN vehicle v
+                ON s.vehicle_id = v.vehicle_id
+
+            WHERE v.customer_id = %s
+
+            ORDER BY p.payment_date DESC
+        """, (customer_id,))
+
+        payments = cursor.fetchall()
+
+        if payments:
+
+            columns = [
+                "Payment ID",
+                "Service ID",
+                "Vehicle Number",
+                "Payment Date",
+                "Amount",
+                "Status",
+                "Payment Method"
+            ]
+
+            st.dataframe(
+                [dict(zip(columns, row)) for row in payments],
+                use_container_width=True,
+                hide_index=True
+            )
+
+            st.success(
+                f"Total Payment Records: {len(payments)}"
+            )
+
+        else:
+
+            st.info("No payment records found.")
+
+    except Exception as e:
+
+        st.error(f"Error viewing your payments: {e}")
+
+    finally:
+
+        cursor.close()
+        db.close()
