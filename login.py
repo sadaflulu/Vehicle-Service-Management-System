@@ -13,8 +13,8 @@ def hash_password(password, salt):
 
     password_hash = hashlib.pbkdf2_hmac(
         "sha256",
-        password.encode(),
-        salt.encode(),
+        password.encode("utf-8"),
+        salt.encode("utf-8"),
         100000
     )
 
@@ -22,7 +22,7 @@ def hash_password(password, salt):
 
 
 # ==========================================
-# CHECK ADMIN ACCOUNT
+# CHECK WHETHER ADMIN EXISTS
 # ==========================================
 
 def admin_exists():
@@ -47,7 +47,7 @@ def admin_exists():
 
 
 # ==========================================
-# CREATE FIRST ADMIN ACCOUNT
+# CREATE ADMIN
 # ==========================================
 
 def create_admin(username, password):
@@ -65,6 +65,7 @@ def create_admin(username, password):
     cursor = db.cursor()
 
     try:
+
         cursor.execute(
             "SELECT COUNT(*) FROM users WHERE role = 'Admin'"
         )
@@ -73,6 +74,7 @@ def create_admin(username, password):
             return False, "An admin account already exists."
 
         salt = secrets.token_hex(16)
+
         password_hash = hash_password(password, salt)
 
         query = """
@@ -81,7 +83,10 @@ def create_admin(username, password):
             VALUES (%s, %s, %s, 'Admin')
         """
 
-        cursor.execute(query, (username, password_hash, salt))
+        cursor.execute(
+            query,
+            (username, password_hash, salt)
+        )
 
         db.commit()
 
@@ -90,6 +95,7 @@ def create_admin(username, password):
     except mysql.connector.Error as e:
 
         db.rollback()
+
         return False, f"Error creating admin account: {e}"
 
     finally:
@@ -98,7 +104,7 @@ def create_admin(username, password):
 
 
 # ==========================================
-# USER LOGIN
+# LOGIN USER
 # ==========================================
 
 def login_user(username, password):
@@ -116,9 +122,15 @@ def login_user(username, password):
     cursor = db.cursor()
 
     try:
+
         query = """
-            SELECT user_id, username, password_hash,
-                   salt, role, customer_id
+            SELECT
+                user_id,
+                username,
+                password_hash,
+                salt,
+                role,
+                customer_id
             FROM users
             WHERE username = %s
         """
@@ -127,20 +139,39 @@ def login_user(username, password):
 
         user = cursor.fetchone()
 
-        if user:
+        if not user:
+            return None
 
-            user_id, username, stored_hash, salt, role, customer_id = user
+        user_id, db_username, stored_hash, salt, role, customer_id = user
 
-            entered_hash = hash_password(password, salt)
+        # Convert database values into strings if necessary
+        if isinstance(stored_hash, bytes):
+            stored_hash = stored_hash.decode("utf-8")
 
-            if secrets.compare_digest(entered_hash, stored_hash):
+        if isinstance(salt, bytes):
+            salt = salt.decode("utf-8")
 
-                return {
-                    "user_id": user_id,
-                    "username": username,
-                    "role": role,
-                    "customer_id": customer_id
-                }
+        stored_hash = str(stored_hash).strip()
+        salt = str(salt).strip()
+
+        # Generate hash from entered password
+        entered_hash = hash_password(password, salt)
+
+        # Compare password hashes
+        if secrets.compare_digest(entered_hash, stored_hash):
+
+            return {
+                "user_id": user_id,
+                "username": db_username,
+                "role": role,
+                "customer_id": customer_id
+            }
+
+        return None
+
+    except mysql.connector.Error as e:
+
+        print("Login database error:", e)
 
         return None
 
@@ -168,6 +199,7 @@ def create_staff(username, password):
     cursor = db.cursor()
 
     try:
+
         cursor.execute(
             "SELECT COUNT(*) FROM users WHERE username = %s",
             (username,)
@@ -177,6 +209,7 @@ def create_staff(username, password):
             return False, "This username is already taken."
 
         salt = secrets.token_hex(16)
+
         password_hash = hash_password(password, salt)
 
         cursor.execute("""
@@ -192,6 +225,7 @@ def create_staff(username, password):
     except mysql.connector.Error as e:
 
         db.rollback()
+
         return False, f"Error creating staff account: {e}"
 
     finally:
@@ -223,7 +257,7 @@ def create_customer_account(customer_id, username, password, email):
 
     try:
 
-        # Check Customer ID
+        # Check customer ID
         cursor.execute("""
             SELECT customer_id
             FROM customer
@@ -233,7 +267,7 @@ def create_customer_account(customer_id, username, password, email):
         if cursor.fetchone() is None:
             return False, "Customer ID not found. Please contact the service centre."
 
-        # Verify registered email
+        # Check registered email
         cursor.execute("""
             SELECT customer_id
             FROM customer_email
@@ -244,7 +278,7 @@ def create_customer_account(customer_id, username, password, email):
         if cursor.fetchone() is None:
             return False, "This email does not match the registered Customer ID."
 
-        # Check duplicate username
+        # Check username
         cursor.execute("""
             SELECT COUNT(*)
             FROM users
@@ -264,11 +298,11 @@ def create_customer_account(customer_id, username, password, email):
         if cursor.fetchone()[0] > 0:
             return False, "An account already exists for this customer. Please log in."
 
-        # Generate salt and hash password
+        # Generate password hash
         salt = secrets.token_hex(16)
+
         password_hash = hash_password(password, salt)
 
-        # Insert Customer account
         cursor.execute("""
             INSERT INTO users
             (username, password_hash, salt, role, customer_id)
@@ -282,6 +316,7 @@ def create_customer_account(customer_id, username, password, email):
     except mysql.connector.Error as e:
 
         db.rollback()
+
         return False, f"Error creating customer account: {e}"
 
     finally:
