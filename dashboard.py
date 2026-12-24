@@ -1,83 +1,83 @@
+import streamlit as st
 from database import connect_database
 
 
 def view_dashboard():
 
+    st.title("📊 Vehicle Service Dashboard")
+    st.write("Overview of your Vehicle Service Management System.")
+
     db = connect_database()
 
-    if db:
+    if not db:
+        st.error("Unable to connect to the database.")
+        return
 
-        cursor = db.cursor()
+    cursor = db.cursor()
 
-        try:
+    try:
 
-            print("\n===================================")
-            print("       VEHICLE SERVICE DASHBOARD")
-            print("===================================")
+        # Total Customers
+        cursor.execute("SELECT COUNT(*) FROM customer")
+        customers = cursor.fetchone()[0]
 
-            # Total Customers
-            cursor.execute("SELECT COUNT(*) FROM customer")
-            customers = cursor.fetchone()[0]
+        # Total Vehicles
+        cursor.execute("SELECT COUNT(*) FROM vehicle")
+        vehicles = cursor.fetchone()[0]
 
-            # Total Vehicles
-            cursor.execute("SELECT COUNT(*) FROM vehicle")
-            vehicles = cursor.fetchone()[0]
+        # Total Services
+        cursor.execute("SELECT COUNT(*) FROM service")
+        services = cursor.fetchone()[0]
 
-            # Total Services
-            cursor.execute("SELECT COUNT(*) FROM service")
-            services = cursor.fetchone()[0]
+        # Total Mechanics
+        cursor.execute("SELECT COUNT(*) FROM mechanic")
+        mechanics = cursor.fetchone()[0]
 
-            # Total Mechanics
-            cursor.execute("SELECT COUNT(*) FROM mechanic")
-            mechanics = cursor.fetchone()[0]
+        # Total Payments
+        cursor.execute("SELECT COUNT(*) FROM payment")
+        payments = cursor.fetchone()[0]
 
-            # Total Payments
-            cursor.execute("SELECT COUNT(*) FROM payment")
-            payments = cursor.fetchone()[0]
+        # Paid Amount
+        cursor.execute("""
+            SELECT COALESCE(SUM(payment_amount), 0)
+            FROM payment
+            WHERE payment_status = 'Paid'
+        """)
+        paid_amount = cursor.fetchone()[0]
 
-            # Paid Amount
-            cursor.execute("""
-                SELECT COALESCE(SUM(payment_amount), 0)
-                FROM payment
-                WHERE payment_status = 'Paid'
-            """)
+        # Pending Amount
+        cursor.execute("""
+            SELECT COALESCE(SUM(payment_amount), 0)
+            FROM payment
+            WHERE payment_status = 'Pending'
+        """)
+        pending_amount = cursor.fetchone()[0]
 
-            paid_amount = cursor.fetchone()[0]
+        st.subheader("System Summary")
 
-            # Pending Amount
-            cursor.execute("""
-                SELECT COALESCE(SUM(payment_amount), 0)
-                FROM payment
-                WHERE payment_status = 'Pending'
-            """)
+        col1, col2, col3 = st.columns(3)
 
-            pending_amount = cursor.fetchone()[0]
+        col1.metric("Total Customers", customers)
+        col2.metric("Total Vehicles", vehicles)
+        col3.metric("Total Services", services)
 
-            print("\n========== SYSTEM SUMMARY ==========")
+        col4, col5, col6 = st.columns(3)
 
-            print("Total Customers:", customers)
+        col4.metric("Total Mechanics", mechanics)
+        col5.metric("Total Payments", payments)
 
-            print("Total Vehicles:", vehicles)
+        st.subheader("Payment Summary")
 
-            print("Total Services:", services)
+        pay1, pay2 = st.columns(2)
 
-            print("Total Mechanics:", mechanics)
+        pay1.metric("Total Paid Amount", f"₹ {paid_amount:,.2f}")
+        pay2.metric("Total Pending Amount", f"₹ {pending_amount:,.2f}")
 
-            print("Total Payments:", payments)
+    except Exception as e:
 
-            print("\n========== PAYMENT SUMMARY ==========")
+        st.error(f"Dashboard Error: {e}")
 
-            print("Total Paid Amount: Rs.", paid_amount)
+    finally:
 
-            print("Total Pending Amount: Rs.", pending_amount)
-
-            print("\n===================================")
-
-        except Exception as e:
-
-            print("Dashboard Error:", e)
-
-        finally:
-
-            cursor.close()
-            db.close()
+        cursor.close()
+        db.close()
