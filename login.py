@@ -22,7 +22,7 @@ def hash_password(password, salt):
 
 
 # ==========================================
-# CHECK WHETHER ADMIN EXISTS
+# CHECK ADMIN EXISTS
 # ==========================================
 
 def admin_exists():
@@ -74,19 +74,13 @@ def create_admin(username, password):
             return False, "An admin account already exists."
 
         salt = secrets.token_hex(16)
-
         password_hash = hash_password(password, salt)
 
-        query = """
+        cursor.execute("""
             INSERT INTO users
             (username, password_hash, salt, role)
             VALUES (%s, %s, %s, 'Admin')
-        """
-
-        cursor.execute(
-            query,
-            (username, password_hash, salt)
-        )
+        """, (username, password_hash, salt))
 
         db.commit()
 
@@ -95,7 +89,6 @@ def create_admin(username, password):
     except mysql.connector.Error as e:
 
         db.rollback()
-
         return False, f"Error creating admin account: {e}"
 
     finally:
@@ -104,7 +97,7 @@ def create_admin(username, password):
 
 
 # ==========================================
-# LOGIN USER
+# LOGIN USER WITH DIAGNOSTICS
 # ==========================================
 
 def login_user(username, password):
@@ -112,18 +105,20 @@ def login_user(username, password):
     username = username.strip()
 
     if not username or not password:
+        print("DEBUG: Empty username or password")
         return None
 
     db = connect_database()
 
     if not db:
+        print("DEBUG: Database connection failed")
         return None
 
     cursor = db.cursor()
 
     try:
 
-        query = """
+        cursor.execute("""
             SELECT
                 user_id,
                 username,
@@ -133,18 +128,21 @@ def login_user(username, password):
                 customer_id
             FROM users
             WHERE username = %s
-        """
-
-        cursor.execute(query, (username,))
+        """, (username,))
 
         user = cursor.fetchone()
 
+        # Diagnostic 1: Check username lookup
         if not user:
+            print("DEBUG: User found: False")
             return None
+
+        print("DEBUG: User found: True")
+        print("DEBUG: Role:", user[4])
 
         user_id, db_username, stored_hash, salt, role, customer_id = user
 
-        # Convert database values into strings if necessary
+        # Convert database values if necessary
         if isinstance(stored_hash, bytes):
             stored_hash = stored_hash.decode("utf-8")
 
@@ -154,11 +152,24 @@ def login_user(username, password):
         stored_hash = str(stored_hash).strip()
         salt = str(salt).strip()
 
-        # Generate hash from entered password
+        # Diagnostic 2: Check lengths only
+        print("DEBUG: Hash length:", len(stored_hash))
+        print("DEBUG: Salt length:", len(salt))
+
+        # Generate entered password hash
         entered_hash = hash_password(password, salt)
 
-        # Compare password hashes
-        if secrets.compare_digest(entered_hash, stored_hash):
+        # Diagnostic 3: Check password verification
+        password_matches = secrets.compare_digest(
+            entered_hash,
+            stored_hash
+        )
+
+        print("DEBUG: Password matches:", password_matches)
+
+        if password_matches:
+
+            print("DEBUG: Login successful")
 
             return {
                 "user_id": user_id,
@@ -167,12 +178,12 @@ def login_user(username, password):
                 "customer_id": customer_id
             }
 
+        print("DEBUG: Password verification failed")
         return None
 
     except mysql.connector.Error as e:
 
-        print("Login database error:", e)
-
+        print("DEBUG: Database error:", e)
         return None
 
     finally:
@@ -200,16 +211,16 @@ def create_staff(username, password):
 
     try:
 
-        cursor.execute(
-            "SELECT COUNT(*) FROM users WHERE username = %s",
-            (username,)
-        )
+        cursor.execute("""
+            SELECT COUNT(*)
+            FROM users
+            WHERE username = %s
+        """, (username,))
 
         if cursor.fetchone()[0] > 0:
             return False, "This username is already taken."
 
         salt = secrets.token_hex(16)
-
         password_hash = hash_password(password, salt)
 
         cursor.execute("""
@@ -225,7 +236,6 @@ def create_staff(username, password):
     except mysql.connector.Error as e:
 
         db.rollback()
-
         return False, f"Error creating staff account: {e}"
 
     finally:
@@ -298,9 +308,7 @@ def create_customer_account(customer_id, username, password, email):
         if cursor.fetchone()[0] > 0:
             return False, "An account already exists for this customer. Please log in."
 
-        # Generate password hash
         salt = secrets.token_hex(16)
-
         password_hash = hash_password(password, salt)
 
         cursor.execute("""
@@ -316,7 +324,6 @@ def create_customer_account(customer_id, username, password, email):
     except mysql.connector.Error as e:
 
         db.rollback()
-
         return False, f"Error creating customer account: {e}"
 
     finally:
